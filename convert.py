@@ -4,13 +4,14 @@
 vavoo JSON -> playlist.m3u
 
 Kurallar:
-  1. Adı (1) ile biten bir kanal, aynı grupta (7) ya da (6) ile biten karşılığı varsa kopya sayılıp silinir;
-     karşılığı yoksa (benzersizse) korunur. (7) ve (6) ile bitenlerin hepsi aynen kalır.
-  2. Diğer ülke grupları JSON'daki sırasıyla aynen kalır.
-  3. Turkey kanalları kategori alt gruplarına bölünür ("Turkey - Ulusal", "Turkey - Haber", ...)
-     ve Turkey bloğu, ilk Turkey kanalının bulunduğu yere konur.
-  4. Her alt grupta önce Digiturk numara sırası, ardından Exxen, D-Smart, Kablo TV, TV+, Tivibu
-     ve hiçbir listede olmayanlar (alfabetik) gelir.
+  1. Hiçbir kanal silinmez.
+  2. Her ülke grubu, adın sonundaki numaraya göre alt gruplara ayrılır: "Germany (7)", "Germany (6)",
+     "Germany (1)" ... Alt grup sırası 7 -> 6 -> 1; alt grup içinde JSON sırası korunur.
+  3. Turkey kanalları önce kategoriye, sonra numaraya göre alt gruplanır:
+     "Turkey - Ulusal (7)", "Turkey - Ulusal (6)", "Turkey - Ulusal (1)", "Turkey - Haber (7)", ...
+     Turkey bloğu, ilk Turkey kanalının bulunduğu yere konur; diğer ülkeler ilk göründükleri sırada kalır.
+  4. Turkey alt gruplarının her birinde önce Digiturk numara sırası, ardından Exxen, D-Smart, Kablo TV,
+     TV+, Tivibu ve hiçbir listede olmayanlar (alfabetik) gelir.
 
 Kullanım:
   python convert.py                      # adresten indirir, playlist.m3u yazar
@@ -526,39 +527,20 @@ def match(raw):
     return toks, q4k, key, hit
 
 
-def identity(x):
-    """Aynı grup içinde aynı kanalı tanımlayan anahtarlar."""
-    raw = x['name']
-    if x['group'] == 'Turkey':
-        toks, q4k, key, hit = match(raw)
-        ids = {('k', key)}
-        # Digiturk/D-Smart vb. listelerle eşleşen kanallar, farklı yazımlarına rağmen aynı kanal sayılır.
-        # (feed / Exxen / Tivibu gibi kural tabanlı eşleşmeler birden çok kanalı kapsadığı için hariç.)
-        if hit and not special(raw, toks, key):
-            ids.add(('a', hit))
-        return ids
-    n = re.sub(r'\s*\(\d+\)\s*$', '', raw).upper()
-    n = re.sub(r'\b(HD|FHD|UHD|SD|HEVC|RAW|H265|H264|4K|8K)\b', '', n)
-    return {('k', re.sub(r'[^A-Z0-9]', '', n))}
+SFX_ORDER = {'7': 0, '6': 1, '1': 2}
 
 
-def drop_duplicate_ones(items):
-    """(1) ile biten kanalı, aynı grupta (7)/(6) karşılığı varsa at; yoksa koru."""
-    ends1 = lambda x: re.search(r'\(1\)\s*$', x['name'])
-    have = collections.defaultdict(set)
-    for x in items:
-        if not ends1(x):
-            have[x['group']] |= identity(x)
-    out = []
-    for x in items:
-        if ends1(x) and (identity(x) & have[x['group']]):
-            continue
-        out.append(x)
-    return out
+def suffix_of(name):
+    m = re.search(r'\((\d+)\)\s*$', name)
+    return m.group(1) if m else ''
+
+
+def sub_title(base, sfx):
+    return '%s (%s)' % (base, sfx) if sfx else base
 
 
 def build(items):
-    items = drop_duplicate_ones(items)                                          # kural 1
+    # Turkey: kategori -> numara -> Digiturk sırası
     rows = []
     for x in items:
         if x['group'] != 'Turkey':
@@ -569,28 +551,32 @@ def build(items):
         r = dict(tier=tier, num=num, q=qrank(raw, toks, q4k), idx=len(rows), key=key, raw=raw, x=x,
                  u=' '.join(t for t in toks if t not in QUAL or (t == '4K' and key == 'TRT4K')))
         r['cat'] = classify(r)
+        r['sfx'] = suffix_of(raw)
         rows.append(r)
 
     def skey(r):
-        b = (ORD[r['cat']],)
+        b = (ORD[r['cat']], SFX_ORDER.get(r['sfx'], 3))
         if r['tier'] == 9:
             return b + (9, 0.0, natkey(r['key']), r['q'], r['idx'])
         return b + (r['tier'], r['num'], [], r['q'], r['idx'])
     rows.sort(key=skey)
 
-    lines = ['#EXTM3U']
-    done = False
+    # Diğer ülkeler: ilk göründükleri sırada; kendi içinde 7 -> 6 -> 1 (JSON sırası korunur)
+    groups = collections.OrderedDict()
     for x in items:
-        if x['group'] == 'Turkey':
-            if not done:
-                done = True
-                for r in rows:
-                    sub = 'Bilgilendirme' if r['cat'] == 'Bilgi' else r['cat']
-                    lines.append(extinf(r['x'], 'Turkey - ' + sub))
-                    lines.append(r['x']['url'])
-            continue
-        lines.append(extinf(x, x['group']))
-        lines.append(x['url'])
+        groups.setdefault(x['group'], []).append(x)
+
+    lines = ['#EXTM3U']
+    for g, xs in groups.items():
+        if g == 'Turkey':
+            for r in rows:
+                cat = 'Bilgilendirme' if r['cat'] == 'Bilgi' else r['cat']
+                lines.append(extinf(r['x'], sub_title('Turkey - ' + cat, r['sfx'])))
+                lines.append(r['x']['url'])
+        else:
+            for x in sorted(xs, key=lambda x: SFX_ORDER.get(suffix_of(x['name']), 3)):
+                lines.append(extinf(x, sub_title(g, suffix_of(x['name']))))
+                lines.append(x['url'])
     return lines, rows, len(items)
 
 
@@ -615,7 +601,7 @@ def main():
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
     cnt = collections.Counter(r['cat'] for r in rows)
-    print('Gelen: %d | kopya (1) kanallar silindikten sonra: %d | Turkey: %d' % (len(data), kept, len(rows)))
+    print('Gelen: %d | Yazılan: %d | Turkey: %d' % (len(data), kept, len(rows)))
     print(', '.join('%s: %d' % (c, cnt[c]) for c in CATS if cnt[c]))
     print('Yazıldı:', a.out)
 
