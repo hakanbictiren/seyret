@@ -4,7 +4,8 @@
 vavoo JSON -> playlist.m3u
 
 Kurallar:
-  1. Adı (1) ile biten tüm kanallar (tüm ülke grupları) silinir.
+  1. Adı (1) ile biten bir kanal, aynı grupta (7) ya da (6) ile biten karşılığı varsa kopya sayılıp silinir;
+     karşılığı yoksa (benzersizse) korunur. (7) ve (6) ile bitenlerin hepsi aynen kalır.
   2. Diğer ülke grupları JSON'daki sırasıyla aynen kalır.
   3. Turkey kanalları kategori alt gruplarına bölünür ("Turkey - Ulusal", "Turkey - Haber", ...)
      ve Turkey bloğu, ilk Turkey kanalının bulunduğu yere konur.
@@ -511,22 +512,59 @@ def extinf(x, group):
             % (x['tvg_id'], x['name'], x['logo'], group, x['name']))
 
 
+def match(raw):
+    """Kanal adını çözümler: (toks, q4k, key, hit) ; hit = (tier, num) ya da None."""
+    toks, q4k, feed = clean(raw)
+    key = tokens_to_keys(toks)
+    hit = special(raw, toks, key)
+    if not hit:
+        hit = alias.get(key)
+    if not hit and key.endswith('TV') and key[:-2] in alias:
+        hit = alias[key[:-2]]
+    if not hit and (key + 'TV') in alias:
+        hit = alias[key + 'TV']
+    return toks, q4k, key, hit
+
+
+def identity(x):
+    """Aynı grup içinde aynı kanalı tanımlayan anahtarlar."""
+    raw = x['name']
+    if x['group'] == 'Turkey':
+        toks, q4k, key, hit = match(raw)
+        ids = {('k', key)}
+        # Digiturk/D-Smart vb. listelerle eşleşen kanallar, farklı yazımlarına rağmen aynı kanal sayılır.
+        # (feed / Exxen / Tivibu gibi kural tabanlı eşleşmeler birden çok kanalı kapsadığı için hariç.)
+        if hit and not special(raw, toks, key):
+            ids.add(('a', hit))
+        return ids
+    n = re.sub(r'\s*\(\d+\)\s*$', '', raw).upper()
+    n = re.sub(r'\b(HD|FHD|UHD|SD|HEVC|RAW|H265|H264|4K|8K)\b', '', n)
+    return {('k', re.sub(r'[^A-Z0-9]', '', n))}
+
+
+def drop_duplicate_ones(items):
+    """(1) ile biten kanalı, aynı grupta (7)/(6) karşılığı varsa at; yoksa koru."""
+    ends1 = lambda x: re.search(r'\(1\)\s*$', x['name'])
+    have = collections.defaultdict(set)
+    for x in items:
+        if not ends1(x):
+            have[x['group']] |= identity(x)
+    out = []
+    for x in items:
+        if ends1(x) and (identity(x) & have[x['group']]):
+            continue
+        out.append(x)
+    return out
+
+
 def build(items):
-    items = [x for x in items if not re.search(r'\(1\)\s*$', x['name'])]      # kural 1
+    items = drop_duplicate_ones(items)                                          # kural 1
     rows = []
     for x in items:
         if x['group'] != 'Turkey':
             continue
         raw = x['name']
-        toks, q4k, feed = clean(raw)
-        key = tokens_to_keys(toks)
-        hit = special(raw, toks, key)
-        if not hit:
-            hit = alias.get(key)
-        if not hit and key.endswith('TV') and key[:-2] in alias:
-            hit = alias[key[:-2]]
-        if not hit and (key + 'TV') in alias:
-            hit = alias[key + 'TV']
+        toks, q4k, key, hit = match(raw)
         tier, num = hit if hit else (9, 0.0)
         r = dict(tier=tier, num=num, q=qrank(raw, toks, q4k), idx=len(rows), key=key, raw=raw, x=x,
                  u=' '.join(t for t in toks if t not in QUAL or (t == '4K' and key == 'TRT4K')))
@@ -577,7 +615,7 @@ def main():
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
     cnt = collections.Counter(r['cat'] for r in rows)
-    print('Gelen: %d | (1) silindikten sonra: %d | Turkey: %d' % (len(data), kept, len(rows)))
+    print('Gelen: %d | kopya (1) kanallar silindikten sonra: %d | Turkey: %d' % (len(data), kept, len(rows)))
     print(', '.join('%s: %d' % (c, cnt[c]) for c in CATS if cnt[c]))
     print('Yazıldı:', a.out)
 
