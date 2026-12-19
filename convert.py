@@ -5,13 +5,13 @@ vavoo JSON -> playlist.m3u
 
 Kurallar:
   1. Hiçbir kanal silinmez.
-  2. Her ülke grubu, adın sonundaki numaraya göre alt gruplara ayrılır: "Germany (7)", "Germany (6)",
-     "Germany (1)" ... Alt grup sırası 7 -> 6 -> 1; alt grup içinde JSON sırası korunur.
-  3. Turkey kanalları önce kategoriye, sonra numaraya göre alt gruplanır:
-     "Turkey - Ulusal (7)", "Turkey - Ulusal (6)", "Turkey - Ulusal (1)", "Turkey - Haber (7)", ...
-     Turkey bloğu, ilk Turkey kanalının bulunduğu yere konur; diğer ülkeler ilk göründükleri sırada kalır.
-  4. Turkey alt gruplarının her birinde önce Digiturk numara sırası, ardından Exxen, D-Smart, Kablo TV,
-     TV+, Tivibu ve hiçbir listede olmayanlar (alfabetik) gelir.
+  2. Turkey kanalları listenin en başına konur; diğer ülkeler JSON'daki ilk görünme sırasıyla arkadan gelir.
+  3. Turkey kanalları kategori gruplarına bölünür ("Turkey - Ulusal", "Turkey - Haber", ...).
+     Sondaki (7)/(6)/(1) numarasına göre ayrı grup AÇILMAZ.
+  4. Aynı kanalın sürümleri art arda durur; kanalın içinde sıra sondaki numaraya göre 1 -> 6 -> 7'dir.
+  5. Turkey'de kanallar kategorinin içinde Digiturk numara sırasına göre dizilir; ardından Exxen, D-Smart,
+     Kablo TV, TV+, Tivibu ve hiçbir listede olmayanlar (alfabetik) gelir.
+     Diğer ülkelerde kanallar ada göre alfabetik (doğal sıra) dizilir.
 
 Kullanım:
   python convert.py                      # adresten indirir, playlist.m3u yazar
@@ -527,7 +527,7 @@ def match(raw):
     return toks, q4k, key, hit
 
 
-SFX_ORDER = {'7': 0, '6': 1, '1': 2}
+SFX_ORDER = {'1': 0, '6': 1, '7': 2}      # 1'den yukarı doğru
 
 
 def suffix_of(name):
@@ -535,12 +535,15 @@ def suffix_of(name):
     return m.group(1) if m else ''
 
 
-def sub_title(base, sfx):
-    return '%s (%s)' % (base, sfx) if sfx else base
+def gkey(name):
+    """Kanal adının numarasız / kalitesiz, yalnızca harf-rakam (Unicode dahil) kalan hâli — aynı kanalı yan yana getirmek için."""
+    n = re.sub(r'\s*\(\d+\)\s*$', '', name).upper()
+    n = re.sub(r'\b(HD|FHD|UHD|SD|HEVC|RAW|H265|H264|4K|8K)\b', '', n)
+    return re.sub(r'[\W_]', '', n)
 
 
 def build(items):
-    # Turkey: kategori -> numara -> Digiturk sırası
+    # Turkey: kategori -> kanal (Digiturk sırası) -> sürüm (1, 6, 7)
     rows = []
     for x in items:
         if x['group'] != 'Turkey':
@@ -551,32 +554,32 @@ def build(items):
         r = dict(tier=tier, num=num, q=qrank(raw, toks, q4k), idx=len(rows), key=key, raw=raw, x=x,
                  u=' '.join(t for t in toks if t not in QUAL or (t == '4K' and key == 'TRT4K')))
         r['cat'] = classify(r)
-        r['sfx'] = suffix_of(raw)
+        r['sfx'] = SFX_ORDER.get(suffix_of(raw), 3)
         rows.append(r)
 
     def skey(r):
-        b = (ORD[r['cat']], SFX_ORDER.get(r['sfx'], 3))
         if r['tier'] == 9:
-            return b + (9, 0.0, natkey(r['key']), r['q'], r['idx'])
-        return b + (r['tier'], r['num'], [], r['q'], r['idx'])
+            return (ORD[r['cat']], 9, 0.0, natkey(r['key']), r['sfx'], r['q'], r['idx'])
+        return (ORD[r['cat']], r['tier'], r['num'], [], r['sfx'], r['q'], r['idx'])
     rows.sort(key=skey)
 
-    # Diğer ülkeler: ilk göründükleri sırada; kendi içinde 7 -> 6 -> 1 (JSON sırası korunur)
+    lines = ['#EXTM3U']
+    # 1) Turkey en başta
+    for r in rows:
+        cat = 'Bilgilendirme' if r['cat'] == 'Bilgi' else r['cat']
+        lines.append(extinf(r['x'], 'Turkey - ' + cat))
+        lines.append(r['x']['url'])
+    # 2) Diğer ülkeler: ilk göründükleri sırada; kanallar ada göre, aynı kanalın sürümleri art arda (1 -> 6 -> 7)
     groups = collections.OrderedDict()
     for x in items:
-        groups.setdefault(x['group'], []).append(x)
-
-    lines = ['#EXTM3U']
+        if x['group'] != 'Turkey':
+            groups.setdefault(x['group'], []).append(x)
     for g, xs in groups.items():
-        if g == 'Turkey':
-            for r in rows:
-                cat = 'Bilgilendirme' if r['cat'] == 'Bilgi' else r['cat']
-                lines.append(extinf(r['x'], sub_title('Turkey - ' + cat, r['sfx'])))
-                lines.append(r['x']['url'])
-        else:
-            for x in sorted(xs, key=lambda x: SFX_ORDER.get(suffix_of(x['name']), 3)):
-                lines.append(extinf(x, sub_title(g, suffix_of(x['name']))))
-                lines.append(x['url'])
+        xs = sorted(enumerate(xs), key=lambda t: (natkey(gkey(t[1]['name'])),
+                                                  SFX_ORDER.get(suffix_of(t[1]['name']), 3), t[0]))
+        for _, x in xs:
+            lines.append(extinf(x, g))
+            lines.append(x['url'])
     return lines, rows, len(items)
 
 
