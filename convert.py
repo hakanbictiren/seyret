@@ -5,19 +5,18 @@ vavoo JSON -> playlist.m3u
 
 Kurallar:
   1. Hiçbir kanal silinmez.
-  2. Turkey kanalları listenin en başına konur; diğer ülkeler JSON'daki ilk görünme sırasıyla arkadan gelir.
-  3. Turkey kanalları kategori gruplarına bölünür ("Turkey - Ulusal", "Turkey - Haber", ...).
-     Sondaki (7)/(6)/(1) numarasına göre ayrı grup AÇILMAZ.
-  4. Aynı kanalın sürümleri art arda durur; kanalın içinde sıra sondaki numaraya göre 1 -> 6 -> 7'dir.
-  5. Turkey'de kanallar kategorinin içinde Digiturk numara sırasına göre dizilir; ardından Exxen, D-Smart,
-     Kablo TV, TV+, Tivibu ve hiçbir listede olmayanlar (alfabetik) gelir.
-     Diğer ülkelerde kanallar ada göre alfabetik (doğal sıra) dizilir.
+  2. Turkey en başta; diğer ülkeler JSON'daki ilk görünme sırasıyla arkadan gelir.
+  3. Her ülke kategori gruplarına bölünür ("Turkey - Ulusal", "Germany - Haber", "France - Spor" ...).
+  4. Aynı kanalın sürümleri art arda durur; sıra sondaki numaraya göre 1 -> 6 -> 7'dir.
+  5. Turkey'de kategori içi sıra Digiturk'e göredir (sonra Exxen, D-Smart, Kablo TV, TV+, Tivibu, diğerleri).
+     Diğer ülkelerde "Ulusal" kanallar NATIONAL listesindeki sırayla, diğer kategoriler alfabetik dizilir.
+  6. Hiçbir kurala uymayan kanallar "<Ülke> - Yerel ve diğer" grubuna girer.
 
 Kullanım:
   python convert.py                      # adresten indirir, playlist.m3u yazar
   python convert.py --input index.json   # yerel JSON dosyasından
 """
-import argparse, collections, json, re, sys, time, urllib.request
+import argparse, collections, json, re, sys, time, unicodedata, urllib.request
 
 URL = 'https://www.vavoo.to/live2/index?output=json'
 OUT = 'playlist.m3u'
@@ -541,6 +540,122 @@ def gkey(name):
     n = re.sub(r'\b(HD|FHD|UHD|SD|HEVC|RAW|H265|H264|4K|8K)\b', '', n)
     return re.sub(r'[\W_]', '', n)
 
+# ---------------------------------------------------------------- diğer ülkeler: kategori
+SMALLCAPS = str.maketrans('ʜᴅꜱᴇƦʀꞮɪɴᴏᴄᴀᴛᴘᴍʟᴜɢʙᴋᴠᴡʏᴊꜰᴢ', 'HDSERRIINOCATPMLUGBKVWYJFZ')
+
+
+def fold(s):
+    """Büyük harf + aksansız (ad ve kurallar aynı biçime getirilir)."""
+    s = unicodedata.normalize('NFKD', s.translate(SMALLCAPS))
+    s = ''.join(c for c in s if not unicodedata.combining(c))
+    return s.upper().replace('Ł', 'L').replace('Ø', 'O').replace('Đ', 'D')
+
+
+def wname(name):
+    """Numara, parantez ve kalite ekleri atılmış sade ad."""
+    n = fold(re.sub(r'\s*\(\d+\)\s*$', '', name))
+    n = re.sub(r'\([^)]*\)|\[[^\]]*\]', ' ', n)
+    n = re.sub(r'(?<=\S) ?\+[1-9]\b', ' ', n)
+    n = re.sub(r'\b(HD|FHD|UHD|SD|HEVC|RAW|H265|H264|4K|8K|BACKUP|HQ|HDR)\b\+?', ' ', n)
+    return re.sub(r'\s+', ' ', n).strip(' +|:-.')
+
+
+def wkey(name):
+    return re.sub(r'[\W_]', '', wname(name))
+
+
+def rx(p):
+    return re.compile(fold_pattern(p))
+
+
+def fold_pattern(p):
+    # kural metnindeki aksanları/hemzeleri de adlarla aynı şekilde sadeleştir (\b gibi kaçışlar korunur)
+    p = unicodedata.normalize('NFKD', p)
+    return ''.join(c for c in p if not unicodedata.combining(c))
+
+
+WORLD_RULES = [
+    ('Müzik',  rx(r'RADIONORBA|STEREO 5|RADIO .*\bTV\b|RADIO ITALIA|RADIOITALIA|RDS SOCIAL|RADIOFRECCIA|RTL 102')),
+    ('Radyo',  rx(r'\bRADIO\b|\bFM\b|РАДИО|إذاعة|اذاعة')),
+    ('Dini',   rx(r'CORAN|AL ?MAJD|RESALA|KAWTHAR|ALKERAZA|ALIMAN|ALIMEN|BEITOLABBAS|ESPERANZA|ADORAM|DIOCESANO|CANCAO NOVA|FATIMA|LAUDATO|PRAVOSLAV|AHLULBAYT|\bIQRA\b|\bMTA\b|PEACE TV|\bKICC|REVELATION|SANSKAR|\bDEEN\b|MARIA ?\+? ?VISION|CREDO|TRINITAS|SPERANTA|ALFA & OMEGA|РАДОСТЬ МОЯ|\bSIRAT\b|ISTIQAMA|QURAN|KORAN|قرآن|القران|اسلام|إسلام|\bISLAM|IQRAA|اقرأ|كنيسة|CHURCH|\bGOD\b|\bTBN\b|BIBEL|BIBLE|HOPE CHANNEL|HOPE TV|EWTN|TELEPACE|PADRE PIO|TRWAM|KURIAKOS|\bСПАС\b|СОЮЗ|ALKARMA|AL KARMA|AGHAPY|NOURSAT|NOOR SAT|GOSPEL|KERK|RELIGIO|SUNNAH|SUNNA\b|السنة|المجد للقران|\bCTV COPTIC|TV MARIA|\bSAT ?7\b|MIRACLE|HILLSONG|\bDAYSTAR')),
+    ('Çocuk',  rx(r'BARAEM|JEEM|ATFAL|DREAMWORKS|INFANTIL|FIREMAN SAM|PATRULHA|LOONEY|MASA I MEDO|PEPA PRAS|MINI TV|DOBRA DJECIJA|TOXIC|TVP ABC|PJ ?MASKS|MASCHA|MASHA|FEUERWEHRMANN|MIRACULOUS|EPONGE|SPONGEBOB|BEYBLADE|TOONAMI|\bTOON|OKOO|FIX ?& ?FOXI|RITTER TRENK|JUNGEN MARCO|RAMASJANG|FEMIJE|BANG BANG|DING DONG|CANAL J\b|\bCBBC\b|CBEEBIES|TUBBIES|YU-?GI-?OH|TEENNICK|TELEKIDS|TOM (AND|&) JERRY|BUGS B|KARUSEL|\bMULT|СКАЗК|МАЛЫШ|HEY ARNOLD|SHE RA\b|IUNIOR|DUCKTV|\bKIDS?\b|KIDSCO|JUNIOR|\bJR\b|DISNEY|CARTOON|\bNICK|BOOMERANG|KINDER|\bKIKA\b|KI\.KA|GULLI|TIJI|PIWI|TELETOON|BABY|DA ?VINCI|MINIMAX|MINI ?MINI|\bBOING\b|YOYO|GULP|FRISBEE|SUPER RTL|TOGGO|КАРУСЕЛЬ|МУЛЬТ|ДЕТСК|اطفال|أطفال|كرتون|براعم|SPACETOON|MAJID|MAJED|\bPANDA\b|\bCLAN\b|TINY ?POP|\bPOGO\b|JIM ?JAM|\bDUCK\b|BAMBINI|DETSKI|DECIJ|PIKABOO|DISNEJ|RIK TV|KETNET|ZAPPELIN|NICKTOONS|\bK2\b|DEA ?KIDS|SUPER!|MINIMINI|TELETOON|MANGAS|ANIME|BIGGS')),
+    ('Spor',   rx(r'SP0RT|B\*\*N (KASS|SP)|^BEIN$|BEIN PREMUIM|ARRI?YADIA|ARRIADIA|MOTOWIZJA|POLSAT GAMES|M\.FORMULA|BARCA TV|REAL MADRID|ONETORO|\bTORO\b|SURF|RALLY|DBIKE|XTRM|A BOLA|\bPFC\b|COMBATE|CANAL 11\b|TENIS|PRVA KICK|HAJDUK|\bF\.?C\.?($| )|A\.F\.C|HUB PREMIER|\bEPL\b|BOX ?NATION|BASKET|БАСКЕТ|БОКС|\bBOXE|FOTBALL|\bMUTV\b|\bLFC\b|MILAN TV|INTER TV|\bMATCH\b|SKWEEK|LIGUE ?1|TOP 14|UNIRE ?SAT|CANAL\+ LIVE|FLEETWOOD TOWN|SPORT|\bSP\b|DAZN|ESPN|EUROSPORT|\bELEVEN\b|FOOT(BALL)?\b|FUTBOL|FUSSBALL|BUNDESLIGA|LALIGA|LA LIGA|\bLIGA\b|\bLIGUE\b|SERIE A\b|PREMIER LEAGUE|CHAMPIONS|\bCHAMPS\b|LEAGUE|\bGOLF\b|TENNIS|RACING|\bMOTO ?GP|\bF1\b|MOTORSPORT|MOTORVISION|MOTOR TREND|\bNBA\b|\bNFL\b|\bNHL\b|\bUFC\b|FIGHT|BOXING|WRESTLING|\bWWE\b|CRICKET|RUGBY|SPFL|\bSSC\b|\bDYN\b|MAGENTA|MYTEAMTV|МАТЧ|MATCH ?TV|\bMATCH!|СПОРТ|ФУТБОЛ|\bKHL\b|رياضة|الرياضية|الكأس|\bALKASS\b|AL KASS|VIAPLAY|\bCAMPEONES\b|VAMOS|TELEDEPORTE|DEPORTE|\bGOL\b|BENFICA|SPORTING|PORTO CANAL|\bBEIN ?(SPO?|[0-9])|MATCH TIME|POLSAT PPV|\bPPV\b.*(FIGHT|SPORT)|DIGI SPORT|LOOK SPORT|SPORT KLUB|ARENA ?SPORT|ASTRO|OPTUS|CALCIO|\bSNOOKER|DARTS|SKI\b|EXTREME|TAURINO|TOROS|HORSE|HIPICO|EQUIDIA|L.?EQUIPE|INFOSPORT|SKY BUNDES|BLUE ?ZOOM')),
+    ('Haber',  rx(r'AL ?ALAM|AL ?HURRA|AL GHAD|AL ?ARABY|AL HIWAR|BIZNES|WYDARZENIA|W ?POLSCE|REPUBLIKA|SUPERSTACJA|TVP WORLD|NEGOCIOS|INTERECONOMIA|^324$|TVI 24|CM ?TV|PARLIAMENT|DEPUTATI|POLITIEK|KUVEND|\bRBK\b|ИЗВЕСТИЯ|МИР 24|МОСКВА 24|DOZHD|ДОЖДЬ|RUSSIA TODAY|TG NORBA|\bNDTV\b|\bNTD\b|ARIRANG|\bLN ?24|FRANCOPHONIE 24|AFRICA 24|LE FIGARO|RTL Z$|REPORT TV|MAYADEEN|MUBASHER|MUBACHER|JAZEERA|EKHBARIYA|IKHBARIYA|HADATH|ANTENA 3|NEWS|NACHRICHTEN|NOTICIAS|NIEUWS|WIADOMOSCI|VIJESTI|\bVESTI|LAJME|\bN-?TV\b|\bWELT\b|TAGESSCHAU|PHOENIX|PHONIX|\bCNN\b|\bBFM\b|\bLCI\b|CNEWS|FRANCE ?INFO|FRANCE 24|\bTG ?24\b|\bTGCOM|SKY TG|\bINFO\b|24 HORAS|\b24H\b|CANAL 24|DIGI ?24|REALITATEA|ROMANIA TV|TVN ?24|\bN1\b|\bТАСС|НОВОСТИ|РОССИЯ ?24|RUSSIA ?24|РБК|\bRBC\b|اخبار|أخبار|الإخبارية|الاخبارية|الجزيرة|العربية|AL ?JAZEERA|AL ?ARABIYA|EURONEWS|CGTN|BLOOMBERG|CNBC|\bHABER|SIC NOTICIAS|RTP ?3|CMTV|HANDELSBLATT|BUSINESS|PARLAMENT|PARLEMENT|\bLCP\b|SENAT|TBMM|POLITIC|DEUTSCHE WELLE|\bDW\b|RT DOC|\bRT\b|\bNHK\b|I24|ANTENA ?3 CNN|B1 TV|TELESUR|\bAL HADATH|الحدث|SKY ?NEWS|GB NEWS|TALKTV')),
+    ('Belgesel / Yaşam', rx(r'GOURMET|FATAFEAT|KUCHNIA|NAUKA|FOKUS|TVN STYLE|POLSAT PLAY|COCINA|ODISEA|ODISSEIA|IBERALIA|IBERLIA|BUEN VIAJE|COZINHA|SAUDE|KUVAR|PEDIA|RIBOLOV|ZADRUGA|PAROVI|ELITA|DESTINATIONS|\bGEO\b|MARCO POLO TV|CURIOSITY|TOP GEAR|ANIMAUX|\bTREK\b|\bSEASONS?\b|\bSANTE\b|MOTEUR|BON GUSTO|NAUTICAL|GAMBERO|\bALICE\b|STORIA|SCUOLA|\bARTE\b|TELEARTE|\bMODA\b|PAPRIKA|HELLO TASTE|FINE & LIVING|\bBLAZE\b|\bEDEN\b|\bQUEST\b|CRAFT|HOBBY|КУХНЯ|KUHNYA|AVTO|АВТО|TECHNO|TELEPUTESH|ТУРИСТ|ДОКТОР|ЖИВОТНЫЕ|ЖИВИ|ISTORIYA|HISTORI|\bNJAM|\bDTX\b|GEOGRAFIC|\bFOCUS\b|^E!$|AGRO|DISCOVERY|DOCU|DOKU|DOCUMENT|\bNAT ?GEO|NATIONAL GEOGRAPHIC|HISTORY|HISTOIRE|HISTORIA|ИСТОРИЯ|\bNATURE|\bNATURA|ANIMAL|PLANET(?!A TV)|\bEARTH\b|\bWILD\b|SCIENCE|SCI ?FI SCIENCE|TRAVEL|VOYAGE|VIAJAR|EXPLORE|INVESTIGATION|INVESTIGA|CRIME|KRIMI|COOK|\bFOOD|CUISINE|CUCINA|KITCHEN|CHASSE|PECHE|CACCIA|PESCA|OUTDOOR|HUNT|FISHING|\bTLC\b|DMAX|LIFESTYLE|\bLIFE\b|FASHION|HEALTH|DECASA|\bHOME\b|GARDEN|MYZEN|WETTER|METEO|WEATHER|ПЛАНЕТА|ПУТЕШЕСТВ|ОХОТА|РЫБАЛ|УСАДЬБА|ЗДОРОВ|وثائقي|الوثائقية|NAUTIK|ADVENTURE|\bZOO|GEOGRAPHIC|HGTV|DOMO|REALITY|BIG BROTHER|24 ?KITCHEN|MOTOR|AUTO\b|AUTOMOTO|TURBO|FRESH|WINE|ARTE ?CREATIVE|CULTURE|KULTUR|CULTURA|CHASSE|SEASONS')),
+    ('Sinema', rx(r'\bAFLEM\b|SUNDANCE|M\.ACCION|M\.ESTRENOS|RUNTIME|STOPKLATKA|PINK PREMIUM|GERMANY BOX|FRANCEBOX|BOXOFFICE|A LA CARTE|C NEMA|GRAND ECRAN|NOLLYWOOD|BLUETV|BESONDERE|PREMIERA|SAPTAMANII|KINEMA|TRILOGY|CINEMA|\bCINE|CINE\b|FILM|MOVIE|\bKINO|КИНО|ФИЛЬМ|افلام|أفلام|سينما|AFLAM|CINEMAX|CINESTAR|CINEDOME|KINOWELT|PRIMAFILA|BOX OFFICE|\bPPV\b')),
+    ('Dizi',   rx(r'MO?USA?LSA?LAT|MUSLSALAT|HEKAYAT|POLSAT ROMANS|TVN FABULA|KABARET|LIFETIME|13 ULICA|CALLE 13|COSMO|FICCION|SERIJE|PINK (HAHA|LOL)|DIZI CHANNEL|TVI FIC|КОМЕДИЯ|\bALIBI\b|\bDAVE\b|\bPICK\b|GREAT!|SERIA [0-9]|DORAMA|DRAME|ДЕТЕКТИВ|РУССКИЙ РОМАН|4SEVEN|5 ?SELECT|\bGIALLO\b|RAI PREMIUM|TWENTY ?SEVEN|\bDIVA\b|SCI.?FI|\bPOLAR\b|SERIE|SERIAL|СЕРИАЛ|مسلسلات|DRAMA|دراما|NOVELA|TELENOVELA|SOAP|SITCOM|COMEDY|COMEDIE|COMEDIA|KOMEDI|UMOR|HUMOR|\bAXN\b|\bFOX\b|\bSYFY\b|WARNER|UNIVERSAL|PARAMOUNT|\bAMC\b|\bOCS\b|SKY ATLANTIC|SKY ONE|SKY SHOWCASE|SKY WITNESS|SKY SERIE|13 ?TH STREET|13EME RUE|13 EME RUE|ENTERTAINMENT|\bTNT\b|SHOWTIME|STARZ|\bTV ?LAND|FICTION|FICCAO|ACASA|PASSION|ROMANCE|TELENOVELAS')),
+    ('Sinema', rx(r'SELECT [0-9]|\bPLAY ?[0-9]|PLAY VOD|\bBOX\b|AMEDIA|TV ?1000|EUROKINO|ILLUSION|RAKUTEN|MEGAMAX|FLIX|\bHBO\b|ACTION|HORROR|THRILLER|WESTERN|CLASSIC|PREMIERE|NETFLIX|PRIME VIDEO|AMAZON PRIME|\bPRIME\b|HOLLYWOOD|BOLLYWOOD|LASERFILM|FILMBOX|FILMRISE|\bVIJU|VIASAT|MEGAHIT|ИЛЛЮЗИОН|\bTCM\b|ANGEL|AKSION|STAR ?(PREMIUM|GOLD|CLASSIC)|DARK')),
+    ('Müzik',  rx(r'4 ?FUN|\bNUTA\b|POLO TV|ESKA TV|SZLAGIER|MIXTAPE|MOLAHITS|MUSIGAL|KONCERT|N ROLL|\bIDJ\b|SEVDAH|JUGOTON|KLASIK|GRAND 2|THE VOICE|V2BEAT|MUZIKE|POPULLOR|TALLAVA|SHANSON|ШАНСОН|DEEJAY|\bM2O\b|\bVH1\b|\bZU TV\b|ETNO|MANELE|LA MINOR|\bRU\.? ?TV\b|NOW ?[0-9]0S|TV ORANJE|192 TV|TV 538|100% NL|\bMELODY\b|MUSIC|MUSIK|MUSIQUE|MUSICA|MUZIC|MUZIKA|MUZICA|MUZICKA|\bMTV\b|VIVA\b|\bHITS?\b|DELUXE|STINGRAY|MEZZO|XITE|\bTRACE\b|\bMCM\b|KISS|\bNRJ\b|\bDANCE|MOOZ|МУЗ|МУЗЫКА|BRIDGE|موسيقى|طرب|ROTANA (MUSIC|CLIP|KLIP|TARAB)|MAZZIKA|FOLK|FOLKLOR|SCHLAGER|JUKEBOX|ICONCERTS|BALKANIKA|PLANETA TV|PAYNER|\bCMC\b|KLAPE|TAMBURE|NARODN|TARAF|\bU ?TV\b|\bHIP ?HOP|ROCK|\bPOP\b|SLAM|CLUBLAND|KERRANG|MAGIC|VINTAGE|CLASSICA|OPERA|SONG|\bNOW ?80|NOW ?90|CLIPS?\b')),
+]
+
+NATIONAL = {
+    'Germany': ['DAS ERSTE', 'ARD', 'ARD DAS ERSTE', 'ZDF', 'RTL', 'SAT 1', 'SAT.1', 'PRO 7', 'PROSIEBEN', 'PRO SIEBEN', 'VOX', 'KABEL EINS', 'KABEL 1', 'RTL 2', 'RTL II', 'RTL ZWEI', 'RTLZWEI', 'ARTE', '3SAT', '3 SAT', 'ONE', 'ARD ONE', 'ZDF NEO', 'ZDFNEO', 'SAT 1 GOLD', 'SAT.1 GOLD', 'PRO 7 MAXX', 'PROSIEBEN MAXX', 'SIXX', 'NITRO', 'RTL NITRO', 'RTL UP', 'RTLUP', 'RTL PLUS', 'TELE 5', 'SERVUS TV', 'SERVUSTV', 'ORF 1', 'ORF1', 'ORF 2', 'ORF2', 'ORF III', 'ORF 3', 'ATV', 'ATV 2', 'PULS 4', 'PULS 24', 'SRF 1', 'SRF 2', 'SRF ZWEI', 'WDR', 'WDR FERNSEHEN', 'NDR', 'NDR FERNSEHEN', 'BR', 'BR FERNSEHEN', 'BR ALPHA', 'ARD ALPHA', 'MDR', 'MDR FERNSEHEN', 'SWR', 'SWR FERNSEHEN', 'HR', 'HR FERNSEHEN', 'RBB', 'RBB FERNSEHEN', 'SR', 'SR FERNSEHEN', 'RADIO BREMEN', 'RADIO BREMEN FERNSEHEN', 'RADIO BREMEN TV'],
+    'France': ['TF1', 'FRANCE 2', 'FRANCE 3', 'CANAL+', 'CANAL PLUS', 'FRANCE 5', 'M6', 'ARTE', 'C8', 'W9', 'TMC', 'TFX', 'NRJ 12', 'NRJ12', 'FRANCE 4', 'CSTAR', 'C STAR', 'TF1 SERIES FILMS', '6TER', 'RMC STORY', 'RMC DECOUVERTE', 'CHERIE 25', 'TV5 MONDE', 'TV5MONDE', 'PARIS PREMIERE', 'TEVA', 'RTL 9', 'RTL9', 'AB3', 'AB 3', 'LA UNE', 'LA DEUX', 'LA TROIS', 'TIPIK', 'RTL TVI', 'CLUB RTL', 'PLUG RTL', 'RTS UN', 'RTS 1', 'RTS DEUX', 'RTS 2', 'TMC MONTE CARLO'],
+    'Italy': ['RAI 1', 'RAI UNO', 'RAI 2', 'RAI DUE', 'RAI 3', 'RAI TRE', 'RETE 4', 'CANALE 5', 'ITALIA 1', 'ITALIA UNO', 'LA 7', 'LA7', 'TV8', 'TV 8', 'NOVE', 'RAI 4', 'IRIS', 'RAI 5', 'LA 5', 'LA5', 'CIELO', '20 MEDIASET', 'MEDIASET 20', 'REAL TIME', 'ITALIA 2', 'MEDIASET ITALIA 2', 'SKY UNO', 'MEDIASET EXTRA', 'TV2000', 'TV 2000', 'RAI ITALIA', 'LA7D', 'LA 7 D'],
+    'Netherlands': ['NPO 1', 'NPO1', 'NPO 2', 'NPO2', 'NPO 3', 'NPO3', 'RTL 4', 'RTL4', 'RTL 5', 'RTL5', 'SBS 6', 'SBS6', 'RTL 7', 'RTL7', 'NET 5', 'NET5', 'VERONICA', 'SBS 9', 'SBS9', 'RTL 8', 'RTL8', 'EEN', 'CANVAS', 'VTM', 'VTM 2', 'VTM 3', 'VTM 4', 'PLAY 4', 'PLAY4', 'PLAY 5', 'PLAY 6', 'BVN'],
+    'Romania': ['TVR 1', 'TVR1', 'TVR 2', 'TVR2', 'PRO TV', 'PROTV', 'ANTENA 1', 'KANAL D', 'KANAL D2', 'PRIMA TV', 'NATIONAL TV', 'PRO 2', 'ANTENA STARS', 'TVR 3', 'TVR3', 'PRO ARENA'],
+    'Russia': ['ПЕРВЫЙ КАНАЛ', 'ПЕРВЫЙ', 'PERVIY KANAL', '1 КАНАЛ', 'РОССИЯ 1', 'RUSSIA 1', 'ROSSIYA 1', 'НТВ', 'NTV', 'ПЯТЫЙ КАНАЛ', '5 КАНАЛ', 'РЕН ТВ', 'REN TV', 'СТС', 'STS', 'ТНТ', 'TNT', 'ТВ3', 'ТВ 3', 'TV3', 'ТВ ЦЕНТР', 'ТВЦ', 'TVC', 'ДОМАШНИЙ', 'ПЯТНИЦА', 'PYATNICA', 'ЗВЕЗДА', 'ZVEZDA', 'МИР', 'MIR', 'ОТР', 'ТНТ4', 'ТНТ 4', 'СУББОТА', 'Ю', 'РОССИЯ К', 'RTR PLANETA', 'РТР ПЛАНЕТА'],
+    'United Kingdom': ['BBC ONE', 'BBC 1', 'BBC1', 'BBC TWO', 'BBC 2', 'BBC2', 'ITV', 'ITV 1', 'ITV1', 'CHANNEL 4', 'CHANNEL 5', 'BBC THREE', 'BBC FOUR', 'BBC 4', 'ITV 2', 'ITV2', 'ITV 3', 'ITV3', 'ITV 4', 'ITV4', 'ITVBE', 'ITV BE', 'E4', 'MORE4', 'MORE 4', '5STAR', '5 STAR', '5USA', '5 USA', 'RTE ONE', 'RTE 1', 'RTE 2', 'RTE2', 'VIRGIN MEDIA ONE', 'VIRGIN MEDIA 1', 'VIRGIN MEDIA 2', 'VIRGIN MEDIA 3', 'STV', 'S4C', 'TG4', 'UTV', 'BBC SCOTLAND', 'BBC WALES', 'BBC ALBA'],
+    'Albania': ['RTSH 1', 'RTSH1', 'RTSH 2', 'RTSH2', 'RTSH 3', 'RTSH', 'TOP CHANNEL', 'KLAN', 'TV KLAN', 'KLAN TV', 'VIZION PLUS', 'ABC', 'RTK 1', 'RTK1', 'RTK 2', 'RTK 3', 'RTK 4', 'RTV 21', 'RTV21', 'KTV', 'KOHAVISION', 'ALSAT', 'ALSAT M', 'KLAN KOSOVA', 'T7', 'SYRI TV', 'ORA NEWS', 'A2 CNN'],
+    'Balkans': ['RTS 1', 'RTS1', 'RTS 2', 'RTS2', 'RTS 3', 'PINK', 'TV PINK', 'B92', 'PRVA', 'PRVA TV', 'HAPPY', 'HAPPY TV', 'O2', 'NOVA S', 'NOVA', 'BHT 1', 'BHT1', 'FTV', 'RTRS', 'HAYAT', 'HAYAT TV', 'OBN', 'NOVA BH', 'RTCG 1', 'RTCG1', 'RTCG 2', 'MRT 1', 'MRT1', 'SITEL', 'KANAL 5', 'TELMA', 'RTV BN', 'BN', 'FACE TV', 'PINK BH', 'PINK M'],
+    'Croatia': ['HRT 1', 'HRT1', 'HRT 2', 'HRT2', 'HRT 3', 'HRT3', 'HRT 4', 'HRT4', 'NOVA TV', 'RTL', 'RTL TELEVIZIJA', 'DOMA TV', 'DOMA', 'RTL 2', 'RTL2', 'RTL KOCKICA'],
+    'Bulgaria': ['BNT 1', 'BNT1', 'BTV', 'B TV', 'NOVA', 'NOVA TV', 'BNT 2', 'BNT 3', 'BNT 4', 'KANAL 3', 'BULGARIA ON AIR', 'BTV LADY', 'BTV STORY', 'DIEMA', 'DIEMA FAMILY'],
+    'Poland': ['TVP 1', 'TVP1', 'TVP 2', 'TVP2', 'POLSAT', 'TVN', 'TV 4', 'TV4', 'TV PULS', 'PULS', 'TVN 7', 'TVN7', 'TV 6', 'TV6', 'PULS 2', 'SUPER POLSAT', 'TVP KULTURA', 'TVP 3', 'TVP3', 'TVP POLONIA', 'POLSAT 2', 'TTV', 'METRO TV', 'METRO', 'WP', 'ZOOM TV', 'NOWA TV'],
+    'Portugal': ['RTP 1', 'RTP1', 'RTP 2', 'RTP2', 'SIC', 'TVI', 'RTP INTERNACIONAL', 'SIC MULHER', 'SIC RADICAL', 'SIC CARAS', 'RTP MEMORIA', 'RTP ACORES', 'RTP MADEIRA', 'RTP AFRICA', 'SIC K', 'TVI REALITY', 'TVI INTERNACIONAL'],
+    'Spain': ['LA 1', 'LA1', 'TVE 1', 'LA 2', 'LA2', 'ANTENA 3', 'CUATRO', 'TELECINCO', 'LA SEXTA', 'LASEXTA', 'FDF', 'NEOX', 'NOVA', 'ENERGY', 'DIVINITY', 'BE MAD', 'BEMAD', 'TEN', 'DKISS', 'TV3', 'ETB 1', 'ETB1', 'ETB 2', 'ETB2', 'CANAL SUR', 'TVG', 'TELEMADRID', 'ARAGON TV', 'TVE INTERNACIONAL', 'TRECE', 'MEGA'],
+    'Arabia': ['MBC 1', 'MBC1', 'MBC 2', 'MBC 4', 'MBC4', 'MBC', 'MBC MASR', 'MBC MASR 2', 'MBC IRAQ', 'DUBAI TV', 'DUBAI ONE', 'SAMA DUBAI', 'ABU DHABI TV', 'ABU DHABI', 'AL EMARAT', 'SAUDI TV', 'SBC', 'AL OULA', 'AL AOULA', '2M', 'AL MAGHRIBIA', 'ROTANA KHALIJIA', 'ROTANA KHALIJIAH', 'EL HAYAT', 'AL HAYAT', 'CBC', 'DMC', 'ON E', 'AL NAHAR', 'EN NAHAR', 'ENTV', 'CANAL ALGERIE', 'A3', 'EL BILAD', 'WATANIA 1', 'WATANIA 2', 'JORDAN TV', 'LBC', 'MTV LEBANON', 'AL JADEED', 'SYRIA TV', 'PALESTINE TV', 'KUWAIT TV', 'QATAR TV', 'OMAN TV', 'BAHRAIN TV', 'YEMEN TV', 'LIBYA ALWATANIA', 'AL IRAQIYA', 'SHARJAH TV', 'AL SHARQIYA'],
+}
+NATIONAL_EXTRA = {
+    'France': ['TFI', 'TF 1'],
+    'Italy': ['RAI', 'MEDIASET 1', 'MEDIASET ITALIA', 'MEDIASET IRIS', 'RSI LA 1', 'RSI LA 2'],
+    'Romania': ['TVR', 'TVR INTERNATIONAL', 'PRO TV INTERNATIONAL', 'PRIMA TV RO'],
+    'Russia': ['PERVIY', 'FIRST CHANNEL', '5 KANAL', 'CTC', 'HTB', 'DOMASHNIY', 'PJATNICA', 'RUSSIA RTR', 'RUSSIA-K', 'TV CENTER', 'TB 3'],
+    'United Kingdom': ['BBC 3', 'ITV WALES'],
+    'Spain': ['TVE LA 2', 'RTVE', 'TV3 CATALUNYA', 'TV3 CATALUNIA'],
+    'Portugal': ['SIC INTERNACIONAL'],
+    'Balkans': ['HRT 1', 'HRT 2', 'RTL', 'RTL 2', 'DOMA TV'],
+}
+for _g, _v in NATIONAL_EXTRA.items():
+    NATIONAL[_g] = NATIONAL[_g] + _v
+NATIONAL_PREFIX = {'United Kingdom': ('BBCONE', 'BBCTWO', 'BBCSCOTLAND'), 'Spain': ('TVEINTERNACIONAL',)}
+NATIONAL_KEYS = {g: {wkey(n): i for i, n in reversed(list(enumerate(v)))} for g, v in NATIONAL.items()}
+
+
+def world_category(group, name):
+    k = wkey(name)
+    if k in NATIONAL_KEYS.get(group, {}) or (NATIONAL_PREFIX.get(group) and k.startswith(NATIONAL_PREFIX[group])):
+        return 'Ulusal'
+    if group == 'France Sport':
+        return 'Spor'
+    n = fold(re.sub(r'\s*\(\d+\)\s*$', '', name))
+    for cat, r in WORLD_RULES:
+        if r.search(n):
+            return cat
+    return 'Yerel ve diğer'
+
+
+def build_world(group, xs):
+    """Bir ülke grubunu kategorilere ayırır: kategori -> kanal -> sürüm (1, 6, 7)."""
+    rows = []
+    cat_of = {}
+    for i, x in enumerate(xs):
+        k = wkey(x['name']) or fold(x['name'])
+        c = world_category(group, x['name'])
+        rows.append((k, c, i, x))
+        if c != 'Yerel ve diğer':
+            cat_of.setdefault(k, c)         # aynı kanalın tüm sürümleri aynı kategoride
+    nat = NATIONAL_KEYS.get(group, {})
+
+    def skey(t):
+        k, c, i, x = t
+        cat = cat_of.get(k, c)
+        return (ORD[cat], nat.get(k, 0) if cat == 'Ulusal' else 0, natkey(k),
+                SFX_ORDER.get(suffix_of(x['name']), 3), i)
+    out = []
+    for k, c, i, x in sorted(rows, key=skey):
+        out.append((cat_of.get(k, c), x))
+    return out
+
 
 def build(items):
     # Turkey: kategori -> kanal (Digiturk sırası) -> sürüm (1, 6, 7)
@@ -575,10 +690,8 @@ def build(items):
         if x['group'] != 'Turkey':
             groups.setdefault(x['group'], []).append(x)
     for g, xs in groups.items():
-        xs = sorted(enumerate(xs), key=lambda t: (natkey(gkey(t[1]['name'])),
-                                                  SFX_ORDER.get(suffix_of(t[1]['name']), 3), t[0]))
-        for _, x in xs:
-            lines.append(extinf(x, g))
+        for cat, x in build_world(g, xs):
+            lines.append(extinf(x, g + ' - ' + cat))
             lines.append(x['url'])
     return lines, rows, len(items)
 
